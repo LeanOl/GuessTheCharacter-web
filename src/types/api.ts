@@ -21,6 +21,7 @@ export interface CharacterSummary {
   id: string;
   name: string;
   aliases: string[];
+  franchise: string;
   category: string;
 }
 
@@ -37,6 +38,7 @@ export interface GameSession {
   guessCount: number;
   initialGreeting: string;
   revealedCharacterName: string | null;
+  revealedCharacterFranchise: string | null;
   categories: string[];
   createdAtUtc: string;
   updatedAtUtc: string;
@@ -58,6 +60,7 @@ export interface SubmitGuessResult {
   status: GameStatus;
   guessCount: number;
   revealedCharacterName: string | null;
+  revealedCharacterFranchise: string | null;
 }
 
 export interface SkipGuessResult {
@@ -70,6 +73,7 @@ export interface GiveUpResult {
   phase: GamePhase;
   status: GameStatus;
   revealedCharacterName: string;
+  revealedCharacterFranchise: string | null;
 }
 
 export type ChatMessageRole = 'oracle' | 'player' | 'system' | 'error';

@@ -25,9 +25,23 @@ import {
   saveLastActiveSessionId,
   saveSessionTranscript,
 } from '../storage/transcriptStorage';
+import { formatCharacterLabel } from '../hooks/useCharacterAutocomplete';
 import type { CategorySummary, CharacterSummary, ChatMessage, GameSession } from '../types/api';
 
 const PREFERRED_CATEGORIES_KEY = 'gtc_preferred_categories_v1';
+
+function formatRevealedCharacter(
+  name: string | null,
+  franchise: string | null | undefined,
+): string {
+  const cleanName = name?.trim() ?? '';
+  const cleanFranchise = franchise?.trim() ?? '';
+  if (!cleanName) {
+    return '';
+  }
+
+  return cleanFranchise ? `${cleanName} (${cleanFranchise})` : cleanName;
+}
 
 function createMessage(
   role: ChatMessage['role'],
@@ -262,16 +276,17 @@ export function GamePage() {
     }
   };
 
-  const handleSubmitGuess = async (characterName: string) => {
+  const handleSubmitGuess = async (character: CharacterSummary) => {
     if (!session || isBusy) {
       return;
     }
 
+    const displayLabel = formatCharacterLabel(character);
     setIsBusy(true);
-    appendMessages(session.sessionId, [createMessage('player', characterName, 'guess')]);
+    appendMessages(session.sessionId, [createMessage('player', displayLabel, 'guess')]);
 
     try {
-      const result = await submitSessionGuess(session.sessionId, characterName);
+      const result = await submitSessionGuess(session.sessionId, character.name, character.id);
       setSession((prev) =>
         prev
           ? {
@@ -280,14 +295,19 @@ export function GamePage() {
               status: result.status,
               guessCount: result.guessCount,
               revealedCharacterName: result.revealedCharacterName,
+              revealedCharacterFranchise: result.revealedCharacterFranchise,
             }
           : prev,
       );
 
       if (result.isCorrect) {
         saveLastActiveSessionId(null);
+        const revealedLabel = formatRevealedCharacter(
+          result.revealedCharacterName,
+          result.revealedCharacterFranchise,
+        );
         appendMessages(session.sessionId, [
-          createMessage('system', t.victoryMessage(result.revealedCharacterName ?? ''), 'victory'),
+          createMessage('system', t.victoryMessage(revealedLabel), 'victory'),
         ]);
       } else {
         appendMessages(session.sessionId, [
@@ -335,12 +355,17 @@ export function GamePage() {
               phase: result.phase,
               status: result.status,
               revealedCharacterName: result.revealedCharacterName,
+              revealedCharacterFranchise: result.revealedCharacterFranchise,
             }
           : prev,
       );
       saveLastActiveSessionId(null);
+      const revealedLabel = formatRevealedCharacter(
+        result.revealedCharacterName,
+        result.revealedCharacterFranchise,
+      );
       appendMessages(session.sessionId, [
-        createMessage('system', t.giveUpMessage(result.revealedCharacterName), 'give-up'),
+        createMessage('system', t.giveUpMessage(revealedLabel), 'give-up'),
       ]);
     } catch (err) {
       const errorText = err instanceof ApiError ? err.message : t.genericGiveUpError;
@@ -456,7 +481,10 @@ export function GamePage() {
                 <div className="text-sm text-slate-200">
                   {t.secretCharacterLabel}{' '}
                   <strong className="text-base font-bold text-white">
-                    {session.revealedCharacterName}
+                    {formatRevealedCharacter(
+                      session.revealedCharacterName,
+                      session.revealedCharacterFranchise,
+                    )}
                   </strong>
                 </div>
                 <button

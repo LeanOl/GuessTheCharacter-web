@@ -51,12 +51,13 @@ export function askSessionQuestion(
 export function submitSessionGuess(
   sessionId: string,
   characterName: string,
+  characterId?: string,
 ): Promise<SubmitGuessResult> {
   return apiRequest<SubmitGuessResult>(
     `/api/game/sessions/${encodeURIComponent(sessionId)}/guesses`,
     {
       method: 'POST',
-      body: { characterName },
+      body: characterId ? { characterName, characterId } : { characterName },
     },
   );
 }

@@ -1,13 +1,28 @@
 import { useMemo } from 'react';
 import type { CharacterSummary } from '../types/api';
 
+const MAX_TAB_MATCHES = 50;
+
+interface IndexedCharacter {
+  character: CharacterSummary;
+  displayLabel: string;
+  displayLower: string;
+  nameLower: string;
+  franchiseLower: string;
+  aliasesLower: string[];
+}
+
 function normalizeTerm(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+export function formatCharacterLabel(character: CharacterSummary): string {
+  const media = character.franchise.trim();
+  return media ? `${character.name} (${media})` : character.name;
+}
+
 export interface AutocompleteResult {
-  suggestions: CharacterSummary[];
-  inlineCompletion: string | null;
+  matches: CharacterSummary[];
   exactMatch: CharacterSummary | null;
 }
 
@@ -15,51 +30,107 @@ export function useCharacterAutocomplete(
   roster: CharacterSummary[],
   query: string,
 ): AutocompleteResult {
-  return useMemo(() => {
-    const trimmed = query.trim();
-    if (!trimmed) {
+  const indexed = useMemo<IndexedCharacter[]>(() => {
+    return roster.map((character) => {
+      const displayLabel = formatCharacterLabel(character);
       return {
-        suggestions: roster.slice(0, 6),
-        inlineCompletion: null,
+        character,
+        displayLabel,
+        displayLower: normalizeTerm(displayLabel),
+        nameLower: normalizeTerm(character.name),
+        franchiseLower: normalizeTerm(character.franchise),
+        aliasesLower: character.aliases.map(normalizeTerm),
+      };
+    });
+  }, [roster]);
+
+  return useMemo(() => {
+    const normalized = normalizeTerm(query);
+    if (!normalized) {
+      return {
+        matches: [],
         exactMatch: null,
       };
     }
 
-    const normalized = normalizeTerm(trimmed);
+    let exactDisplayMatch: CharacterSummary | null = null;
+    let exactNameMatch: CharacterSummary | null = null;
 
-    const exactMatch =
-      roster.find(
-        (character) =>
-          normalizeTerm(character.name) === normalized ||
-          character.aliases.some((alias) => normalizeTerm(alias) === normalized),
-      ) ?? null;
+    const exactBucket: CharacterSummary[] = [];
+    const namePrefixBucket: CharacterSummary[] = [];
+    const aliasPrefixBucket: CharacterSummary[] = [];
+    const franchisePrefixBucket: CharacterSummary[] = [];
+    const nameContainsBucket: CharacterSummary[] = [];
+    const franchiseContainsBucket: CharacterSummary[] = [];
 
-    const prefixMatches: CharacterSummary[] = [];
-    const containsMatches: CharacterSummary[] = [];
+    for (const item of indexed) {
+      const isExactDisplay = item.displayLower === normalized;
+      const isExactName = item.nameLower === normalized;
+      const isExactAlias = item.aliasesLower.includes(normalized);
 
-    for (const character of roster) {
-      const nameLower = character.name.toLowerCase();
-      const aliasPrefix = character.aliases.some((a) => a.toLowerCase().startsWith(normalized));
-      const aliasContains = character.aliases.some((a) => a.toLowerCase().includes(normalized));
+      if (isExactDisplay) {
+        exactDisplayMatch ??= item.character;
+        exactBucket.push(item.character);
+        continue;
+      }
 
-      if (nameLower.startsWith(normalized) || aliasPrefix) {
-        prefixMatches.push(character);
-      } else if (nameLower.includes(normalized) || aliasContains) {
-        containsMatches.push(character);
+      if (isExactName || isExactAlias) {
+        exactNameMatch ??= item.character;
+        exactBucket.push(item.character);
+        continue;
+      }
+
+      if (item.nameLower.startsWith(normalized) || item.displayLower.startsWith(normalized)) {
+        if (namePrefixBucket.length < MAX_TAB_MATCHES) {
+          namePrefixBucket.push(item.character);
+        }
+        continue;
+      }
+
+      if (item.aliasesLower.some((alias) => alias.startsWith(normalized))) {
+        if (aliasPrefixBucket.length < MAX_TAB_MATCHES) {
+          aliasPrefixBucket.push(item.character);
+        }
+        continue;
+      }
+
+      if (item.franchiseLower.startsWith(normalized)) {
+        if (franchisePrefixBucket.length < MAX_TAB_MATCHES) {
+          franchisePrefixBucket.push(item.character);
+        }
+        continue;
+      }
+
+      if (
+        item.nameLower.includes(normalized) ||
+        item.displayLower.includes(normalized) ||
+        item.aliasesLower.some((alias) => alias.includes(normalized))
+      ) {
+        if (nameContainsBucket.length < MAX_TAB_MATCHES) {
+          nameContainsBucket.push(item.character);
+        }
+        continue;
+      }
+
+      if (item.franchiseLower.includes(normalized)) {
+        if (franchiseContainsBucket.length < MAX_TAB_MATCHES) {
+          franchiseContainsBucket.push(item.character);
+        }
       }
     }
 
-    const suggestions = [...prefixMatches, ...containsMatches].slice(0, 7);
-    const topMatch = prefixMatches[0] ?? suggestions[0] ?? null;
-    const inlineCompletion =
-      topMatch && topMatch.name.toLowerCase().startsWith(trimmed.toLowerCase())
-        ? topMatch.name
-        : topMatch?.name ?? null;
+    const matches = [
+      ...exactBucket,
+      ...namePrefixBucket,
+      ...aliasPrefixBucket,
+      ...franchisePrefixBucket,
+      ...nameContainsBucket,
+      ...franchiseContainsBucket,
+    ].slice(0, MAX_TAB_MATCHES);
 
     return {
-      suggestions,
-      inlineCompletion,
-      exactMatch,
+      matches,
+      exactMatch: exactDisplayMatch ?? exactNameMatch,
     };
-  }, [roster, query]);
+  }, [indexed, query]);
 }

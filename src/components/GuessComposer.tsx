@@ -1,13 +1,13 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Check, CornerDownLeft, FastForward } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import { useCharacterAutocomplete } from '../hooks/useCharacterAutocomplete';
+import { formatCharacterLabel, useCharacterAutocomplete } from '../hooks/useCharacterAutocomplete';
 import type { CharacterSummary } from '../types/api';
 
 interface GuessComposerProps {
   roster: CharacterSummary[];
   disabled: boolean;
-  onSubmitGuess: (characterName: string) => Promise<void>;
+  onSubmitGuess: (character: CharacterSummary) => Promise<void>;
   onSkipGuess: () => Promise<void>;
 }
 
@@ -17,49 +17,69 @@ export function GuessComposer({
   onSubmitGuess,
   onSkipGuess,
 }: GuessComposerProps) {
-  const { t, translateCategory } = useLanguage();
+  const { t } = useLanguage();
   const [query, setQuery] = useState('');
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [cycleAnchorQuery, setCycleAnchorQuery] = useState<string | null>(null);
+  const [cycleIndex, setCycleIndex] = useState(0);
+  const [lockedCharacter, setLockedCharacter] = useState<CharacterSummary | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const { suggestions, inlineCompletion, exactMatch } = useCharacterAutocomplete(roster, query);
+  const searchTerm = cycleAnchorQuery ?? query;
+  const { matches, exactMatch } = useCharacterAutocomplete(roster, searchTerm);
 
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [query]);
+  const activeMatch = matches[cycleIndex] ?? matches[0] ?? null;
+  const resolvedExactMatch =
+    lockedCharacter && formatCharacterLabel(lockedCharacter).toLowerCase() === query.trim().toLowerCase()
+      ? lockedCharacter
+      : exactMatch;
 
-  const highlightedCharacter = suggestions[selectedIndex] ?? suggestions[0] ?? null;
+  const isCycling = cycleAnchorQuery !== null && matches.length > 0;
+  const topLabel = activeMatch ? formatCharacterLabel(activeMatch) : null;
 
-  const ghostSuffix =
+  const showPrefixGhost =
+    !isCycling &&
     query.length > 0 &&
-    inlineCompletion &&
-    inlineCompletion.toLowerCase().startsWith(query.toLowerCase())
-      ? inlineCompletion.slice(query.length)
-      : '';
+    topLabel !== null &&
+    topLabel.toLowerCase().startsWith(query.toLowerCase());
 
-  const applySuggestion = (character: CharacterSummary) => {
-    setQuery(character.name);
-    setValidationError(null);
-  };
+  const ghostSuffix = showPrefixGhost && topLabel ? topLabel.slice(query.length) : '';
+
+  const showMediaOrAliasPreview =
+    !isCycling && query.trim().length > 0 && topLabel !== null && !showPrefixGhost;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Tab') {
-      if (highlightedCharacter) {
-        event.preventDefault();
-        applySuggestion(highlightedCharacter);
+      if (matches.length === 0) {
+        return;
       }
+
+      event.preventDefault();
+      setValidationError(null);
+
+      if (cycleAnchorQuery === null) {
+        const first = matches[0];
+        setCycleAnchorQuery(query);
+        setCycleIndex(0);
+        setLockedCharacter(first);
+        setQuery(formatCharacterLabel(first));
+        return;
+      }
+
+      const direction = event.shiftKey ? -1 : 1;
+      const nextIndex = (cycleIndex + direction + matches.length) % matches.length;
+      const nextMatch = matches[nextIndex];
+      setCycleIndex(nextIndex);
+      setLockedCharacter(nextMatch);
+      setQuery(formatCharacterLabel(nextMatch));
       return;
     }
 
-    if (event.key === 'ArrowDown' && suggestions.length > 0) {
+    if (event.key === 'Escape' && cycleAnchorQuery !== null) {
       event.preventDefault();
-      setSelectedIndex((prev) => (prev + 1) % suggestions.length);
-      return;
-    }
-
-    if (event.key === 'ArrowUp' && suggestions.length > 0) {
-      event.preventDefault();
-      setSelectedIndex((prev) => (prev - 1 + suggestions.length) % suggestions.length);
+      setQuery(cycleAnchorQuery);
+      setCycleAnchorQuery(null);
+      setCycleIndex(0);
+      setLockedCharacter(null);
     }
   };
 
@@ -75,56 +95,34 @@ export function GuessComposer({
       return;
     }
 
-    if (!exactMatch) {
+    if (!resolvedExactMatch) {
       setValidationError(t.guessInvalidError(trimmed));
       return;
     }
 
     setValidationError(null);
     setQuery('');
-    await onSubmitGuess(exactMatch.name);
+    setCycleAnchorQuery(null);
+    setCycleIndex(0);
+    setLockedCharacter(null);
+    await onSubmitGuess(resolvedExactMatch);
   };
 
   return (
-    <div className="space-y-2.5">
-      {suggestions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-            {t.tabToComplete}
-          </span>
-          {suggestions.map((character, index) => {
-            const isHighlighted = index === selectedIndex;
-            return (
-              <button
-                key={character.id}
-                type="button"
-                disabled={disabled}
-                onClick={() => applySuggestion(character)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                  isHighlighted
-                    ? 'border-violet-400/60 bg-violet-500/20 text-violet-100'
-                    : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700 hover:text-white'
-                }`}
-              >
-                <span>{character.name}</span>
-                <span className="text-[10px] text-slate-400">
-                  {translateCategory(character.category)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
+    <div className="space-y-2">
       <form onSubmit={handleSubmit} className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <div className="relative flex-1">
-          {ghostSuffix && (
+          {(ghostSuffix || showMediaOrAliasPreview) && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre px-4 py-3 text-sm"
+              className="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre pl-4 pr-20 py-3 text-sm"
             >
               <span className="invisible">{query}</span>
-              <span className="text-slate-500">{ghostSuffix}</span>
+              {ghostSuffix ? (
+                <span className="text-slate-500">{ghostSuffix}</span>
+              ) : (
+                <span className="truncate pl-2 text-slate-500">→ {topLabel}</span>
+              )}
             </div>
           )}
 
@@ -133,6 +131,9 @@ export function GuessComposer({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              setCycleAnchorQuery(null);
+              setCycleIndex(0);
+              setLockedCharacter(null);
               if (validationError) {
                 setValidationError(null);
               }
@@ -142,8 +143,14 @@ export function GuessComposer({
             autoFocus
             autoComplete="off"
             placeholder={t.guessPlaceholder}
-            className="w-full rounded-xl border border-violet-500/50 bg-slate-950/90 px-4 py-3 text-sm text-white placeholder-slate-500 outline-none ring-violet-500/35 transition focus:border-violet-400 focus:ring-2 disabled:opacity-50"
+            className="w-full rounded-xl border border-violet-500/50 bg-slate-950/90 py-3 pl-4 pr-20 text-sm text-white placeholder-slate-500 outline-none ring-violet-500/35 transition focus:border-violet-400 focus:ring-2 disabled:opacity-50"
           />
+
+          {matches.length > 0 && query.trim().length > 0 && (
+            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md border border-slate-700/80 bg-slate-900/95 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">
+              {isCycling ? `${cycleIndex + 1}/${matches.length}` : `Tab · ${matches.length}`}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -152,7 +159,11 @@ export function GuessComposer({
             disabled={disabled || query.trim().length === 0}
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
           >
-            {exactMatch ? <Check className="h-4 w-4" /> : <CornerDownLeft className="h-4 w-4" />}
+            {resolvedExactMatch ? (
+              <Check className="h-4 w-4" />
+            ) : (
+              <CornerDownLeft className="h-4 w-4" />
+            )}
             <span>{t.guessButton}</span>
           </button>
 

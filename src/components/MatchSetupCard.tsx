@@ -1,12 +1,11 @@
 import {
-  BookOpen,
   Check,
   Film,
   Gamepad2,
+  Globe,
   Play,
   SlidersHorizontal,
   Sparkles,
-  Tv,
   Zap,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
@@ -25,22 +24,19 @@ interface MatchSetupCardProps {
 
 function renderCategoryIcon(categoryName: string) {
   const lower = categoryName.toLowerCase();
-  if (lower.includes('anime') || lower.includes('manga')) {
+  if (lower.includes('anime')) {
     return <Sparkles className="h-4 w-4" />;
   }
   if (lower.includes('game')) {
     return <Gamepad2 className="h-4 w-4" />;
   }
-  if (lower.includes('movie')) {
+  if (lower.includes('western') || lower.includes('movie') || lower.includes('tv')) {
     return <Film className="h-4 w-4" />;
   }
-  if (lower.includes('comic')) {
+  if (lower.includes('comic') || lower.includes('superhero')) {
     return <Zap className="h-4 w-4" />;
   }
-  if (lower.includes('tv')) {
-    return <Tv className="h-4 w-4" />;
-  }
-  return <BookOpen className="h-4 w-4" />;
+  return <Globe className="h-4 w-4" />;
 }
 
 export function MatchSetupCard({
